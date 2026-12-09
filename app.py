@@ -405,7 +405,23 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH  = os.environ.get("DB_PATH", os.path.join(BASE_DIR, "data.db"))
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SESSION_SECRET", secrets.token_hex(32))
+def _session_secret():
+    """Clé de session stable : variable SESSION_SECRET, sinon un fichier partagé par
+    tous les workers gunicorn (évite les déconnexions aléatoires)."""
+    env = os.environ.get("SESSION_SECRET")
+    if env:
+        return env
+    path = os.path.join(os.path.dirname(DB_PATH), ".session_secret")
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_hex(32))
+    except FileExistsError:
+        pass
+    with open(path) as f:
+        return f.read().strip()
+
+app.secret_key = _session_secret()
 app.config['MAX_CONTENT_LENGTH'] = 50 * 1024 * 1024  # 50 MB
 
 ADMIN_USERNAME = "admin"
@@ -731,6 +747,16 @@ def logout():
 @login_required
 def home():
     return render_template("home.html", user=current_user())
+
+@app.errorhandler(RuntimeError)
+def _db_not_configured(e):
+    if "PostgreSQL" in str(e):
+        return render_template("coming_soon.html", user=current_user(), service={
+            "title": "Suivi Cas DOM",
+            "description": "Ce service n'est pas encore configuré : la base PostgreSQL "
+                           "(variable DATABASE_URL) est manquante sur le serveur.",
+            "icon": "⚠️"}), 503
+    raise e
 
 @app.route("/suivi-cas-dom")
 @login_required

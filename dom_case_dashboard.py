@@ -86,12 +86,31 @@ OFFICIAL_KPIS = (
 )
 
 
+_SCHEMA_READY = False
+_SCHEMA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dom_case_schema.sql")
+
+
+def _ensure_schema(connection):
+    """Crée les tables du service DOM au premier accès (CREATE TABLE IF NOT EXISTS)."""
+    global _SCHEMA_READY
+    if _SCHEMA_READY:
+        return
+    with open(_SCHEMA_FILE, encoding="utf-8") as f:
+        connection.execute(f.read())
+    connection.commit()
+    _SCHEMA_READY = True
+
+
 @contextmanager
 def dom_connection():
     database_url = os.environ.get("DATABASE_URL")
     if not database_url:
         raise RuntimeError("La base PostgreSQL du service n'est pas configurée.")
+    # Render fournit parfois une URL en "postgres://" : psycopg attend "postgresql://"
+    if database_url.startswith("postgres://"):
+        database_url = "postgresql://" + database_url[len("postgres://"):]
     connection = psycopg.connect(database_url, row_factory=dict_row)
+    _ensure_schema(connection)
     try:
         yield connection
         connection.commit()
